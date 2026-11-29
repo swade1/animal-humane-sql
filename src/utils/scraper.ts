@@ -152,7 +152,7 @@ export async function getIframeUrls(mainUrl: string): Promise<string[]> {
 import fetch from 'node-fetch';
 import { supabase } from '../lib/supabaseClient';
 import { logDogHistory } from './dogHistory';
-import { isLowAhnmA } from '../lib/ahnmA';
+import { isReturningAhnmA } from '../lib/ahnmA';
 
 const trimString = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
@@ -341,7 +341,7 @@ export async function runScraper() {
       while (true) {
         const { data: page, error } = await supabase
           .from('dogs')
-          .select('id,location,status,name,url,origin,latitude,longitude,bite_quarantine,returned,created_at,scraped')
+          .select('id,location,status,name,url,origin,latitude,longitude,bite_quarantine,returned,created_at,scraped,"AHNM-A"')
           .order('id', { ascending: true })
           .range(from, from + pageSize - 1);
         if (error) {
@@ -366,6 +366,10 @@ export async function runScraper() {
     const longitudeMap = new Map<number, string | null>();
     const biteQuarantineMap = new Map<number, number | null>();
     const returnedMap = new Map<number, number | null>();
+    // The highest AHNM-A number known before this run. Computed from the pre-run
+    // snapshot (not mergedDogs) so a brand-new dog is never compared against a
+    // ceiling that already includes itself.
+    let maxKnownAhnmA = 0;
     if (prevDogs) {
       for (const d of prevDogs) {
         locationMap.set(d.id, trimString(d.location));
@@ -377,6 +381,10 @@ export async function runScraper() {
         longitudeMap.set(d.id, d.longitude);
         biteQuarantineMap.set(d.id, d.bite_quarantine);
         returnedMap.set(d.id, d.returned);
+        const prevAhnmA = (d as { 'AHNM-A'?: unknown })['AHNM-A'];
+        if (typeof prevAhnmA === 'number' && prevAhnmA > maxKnownAhnmA) {
+          maxKnownAhnmA = prevAhnmA;
+        }
       }
     }
 
@@ -487,11 +495,12 @@ export async function runScraper() {
           .eq('id', dog.id);
         console.error(`Status change detected for dog ID ${dog.id} (${dog.name}): '${oldStatus}' -> '${newStatus}'`);
       }
-      // A low-AHNM-A dog becoming available is also a return, but it never goes
-      // through 'adopted' in our DB (the adoption predates it), so the block above
-      // never catches it. Guard on oldStatus !== 'available' so this only fires on
-      // the actual transition, not every run while the dog stays available.
-      if (newStatus === 'available' && oldStatus !== 'available' && oldStatus !== 'adopted' && isLowAhnmA(dog['AHNM-A'])) {
+      // A dog whose AHNM-A number already existed before this run (i.e. not higher
+      // than maxKnownAhnmA) is resurfacing from an old adoption, even though it
+      // never goes through 'adopted' in our DB (the adoption predates it), so the
+      // block above never catches it. Guard on oldStatus !== 'available' so this
+      // only fires on the actual transition, not every run while the dog stays available.
+      if (newStatus === 'available' && oldStatus !== 'available' && oldStatus !== 'adopted' && isReturningAhnmA(dog['AHNM-A'], maxKnownAhnmA)) {
         const newReturnedCount = (typeof dog.returned === 'number' ? dog.returned : 0) + 1;
         dog.returned = newReturnedCount;
         await supabase

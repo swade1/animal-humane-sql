@@ -6,7 +6,7 @@ import { supabase } from "../lib/supabaseClient";
 import { isSameDay, format } from 'date-fns';
 import { toZonedTime } from 'date-fns-tz';
 import { parseUtcTimestamp } from "../lib/dateUtils";
-import { isLowAhnmA } from "@/lib/ahnmA";
+import { isReturningAhnmA } from "@/lib/ahnmA";
 
 const sortDogsByName = <T extends { name: string | null | undefined }>(dogs: T[]) =>
   [...dogs].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''));
@@ -254,13 +254,40 @@ export default function RecentPupdatesTab() {
       console.log('statusChangeIds:', Array.from(statusChangeIds));
       console.log('newDogs (filtered):', filtered);
 
-      // Dogs with an implausibly low AHNM-A number predate the database and are
-      // really returns, not new intakes, even though no adopted->available
-      // dog_history event exists to detect that the normal way. Scoped to the
-      // same "today" window as everything else here: they should only ever
-      // appear as Returned on the day they're first scraped as available.
-      const trueNew = filtered.filter(dog => !isLowAhnmA(dog['AHNM-A']));
-      const lowAhnmReturning = filtered.filter(dog => isLowAhnmA(dog['AHNM-A']));
+      // Dogs whose AHNM-A number already existed before today predate the database
+      // and are really returns, not new intakes, even though no adopted->available
+      // dog_history event exists to detect that the normal way. Scoped to the same
+      // "today" window as everything else here: they should only ever appear as
+      // Returned on the day they're first scraped as available.
+      //
+      // "Already existed" is judged against the shelter-wide max AHNM-A among every
+      // OTHER dog (any status), excluding today's candidates themselves — otherwise
+      // whichever candidate happens to hold the single highest number today would be
+      // compared against a ceiling that includes itself and could never exceed it.
+      const filteredIdSet = new Set(filtered.map(dog => dog.id));
+      let maxKnownAhnmA = 0;
+      {
+        const pageSize = 1000;
+        let from = 0;
+        while (true) {
+          const { data: page, error: ahnmError } = await supabase
+            .from('dogs')
+            .select('id, "AHNM-A"')
+            .range(from, from + pageSize - 1);
+          if (ahnmError || !page || page.length === 0) break;
+          for (const row of page) {
+            const value = row['AHNM-A'];
+            if (typeof value === 'number' && !filteredIdSet.has(row.id) && value > maxKnownAhnmA) {
+              maxKnownAhnmA = value;
+            }
+          }
+          if (page.length < pageSize) break;
+          from += pageSize;
+        }
+      }
+
+      const trueNew = filtered.filter(dog => !isReturningAhnmA(dog['AHNM-A'], maxKnownAhnmA));
+      const lowAhnmReturning = filtered.filter(dog => isReturningAhnmA(dog['AHNM-A'], maxKnownAhnmA));
       return { trueNew, lowAhnmReturning };
     },
     staleTime: 1000 * 60 * 60 * 2 // 2 hours
