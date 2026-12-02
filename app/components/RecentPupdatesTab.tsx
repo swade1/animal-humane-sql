@@ -286,8 +286,14 @@ export default function RecentPupdatesTab() {
         }
       }
 
-      const trueNew = filtered.filter(dog => !isReturningAhnmA(dog['AHNM-A'], maxKnownAhnmA));
-      const lowAhnmReturning = filtered.filter(dog => isReturningAhnmA(dog['AHNM-A'], maxKnownAhnmA));
+      // A dog with a logged Available Soon (null) -> available change today already
+      // had a row in the database with a non-adopted status -- conclusive proof
+      // it's a known new/incoming dog (e.g. a foster puppy entered manually ahead
+      // of its website listing), never an old-adoption return, regardless of what
+      // its AHNM-A number happens to be. Only dogs with no such logged transition
+      // (i.e. no prior row at all) are judged by the AHNM-A heuristic.
+      const trueNew = filtered.filter(dog => statusChangeIds.has(dog.id) || !isReturningAhnmA(dog['AHNM-A'], maxKnownAhnmA));
+      const lowAhnmReturning = filtered.filter(dog => !statusChangeIds.has(dog.id) && isReturningAhnmA(dog['AHNM-A'], maxKnownAhnmA));
       return { trueNew, lowAhnmReturning };
     },
     staleTime: 1000 * 60 * 60 * 2 // 2 hours

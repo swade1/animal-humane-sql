@@ -358,6 +358,12 @@ export async function runScraper() {
       console.error('Error fetching previous dogs:', prevFetchError);
     }
     // Maps for quick lookup
+    // `statusMap.get(id) ?? null` collapses "no prior row" and "prior row with a
+    // null status column" into the same JS `null`, which isn't good enough to tell
+    // a manually-entered Available Soon dog (status=null, exists) apart from a dog
+    // with no prior row at all (the old-adoption-return case) -- so existence is
+    // tracked separately here.
+    const existingIds = new Set<number>();
     const locationMap = new Map<number, string>();
     const statusMap = new Map<number, string>();
     const nameMap = new Map<number, string>();
@@ -372,6 +378,7 @@ export async function runScraper() {
     let maxKnownAhnmA = 0;
     if (prevDogs) {
       for (const d of prevDogs) {
+        existingIds.add(d.id);
         locationMap.set(d.id, trimString(d.location));
         // Always trim status from DB
         statusMap.set(d.id, typeof d.status === 'string' ? d.status.trim() : d.status);
@@ -495,12 +502,35 @@ export async function runScraper() {
           .eq('id', dog.id);
         console.error(`Status change detected for dog ID ${dog.id} (${dog.name}): '${oldStatus}' -> '${newStatus}'`);
       }
-      // A dog whose AHNM-A number already existed before this run (i.e. not higher
-      // than maxKnownAhnmA) is resurfacing from an old adoption, even though it
-      // never goes through 'adopted' in our DB (the adoption predates it), so the
-      // block above never catches it. Guard on oldStatus !== 'available' so this
-      // only fires on the actual transition, not every run while the dog stays available.
-      if (newStatus === 'available' && oldStatus !== 'available' && oldStatus !== 'adopted' && isReturningAhnmA(dog['AHNM-A'], maxKnownAhnmA)) {
+      // Available Soon (status=null) -> available is a real transition too, but it
+      // never hits the block above since oldStatus is null there. It needs its own
+      // dog_history record: both for the audit trail, and so the UI's "did this
+      // dog's null->available change happen today" check (which the low-AHNM-A
+      // branch below relies on to tell manually-entered foster puppies apart from
+      // genuine old-adoption returns) has something to find.
+      const existsInDb = existingIds.has(dog.id);
+      if (existsInDb && oldStatus === null && newStatus === 'available') {
+        await logDogHistory({
+          dogId: dog.id,
+          eventType: 'status_change',
+          oldValue: null,
+          newValue: newStatus,
+          notes: 'Status updated by scraper (Available Soon -> Available)'
+        });
+        await supabase
+          .from('dogs')
+          .update({ status: newStatus })
+          .eq('id', dog.id);
+        console.error(`Status change detected for dog ID ${dog.id} (${dog.name}): 'Available Soon (null)' -> '${newStatus}'`);
+      }
+      // A dog with NO PRIOR ROW AT ALL, whose AHNM-A number already existed before
+      // this run (i.e. not higher than maxKnownAhnmA), is resurfacing from an old
+      // adoption that predates our database -- it never goes through 'adopted' here
+      // either, so neither block above catches it. Dogs that DID already exist
+      // (e.g. manually entered Available Soon placeholders, handled just above) are
+      // excluded: a prior row with a non-adopted status is conclusive proof the dog
+      // isn't an old-adoption return, regardless of what its AHNM-A number is.
+      if (!existsInDb && newStatus === 'available' && isReturningAhnmA(dog['AHNM-A'], maxKnownAhnmA)) {
         const newReturnedCount = (typeof dog.returned === 'number' ? dog.returned : 0) + 1;
         dog.returned = newReturnedCount;
         await supabase
