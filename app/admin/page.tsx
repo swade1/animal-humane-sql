@@ -13,7 +13,7 @@ type Dog = {
   bite_quarantine: number;
   returned: number;
   notes: string;
-  status: string;
+  status: string | null;
   'AHNM-A'?: string;
 };
 
