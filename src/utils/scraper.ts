@@ -125,6 +125,7 @@ type Dog = {
   color: string;
   bite_quarantine: number | null;
   returned: number | null;
+  verified_adoption: number | null;
   'AHNM-A': number | null;
   latitude: string | null;
   longitude: string | null;
@@ -242,6 +243,7 @@ export async function scrapeAvailableAnimalsJson(jsonUrl: string): Promise<Dog[]
         color: getString(p, 'secondary_color') ? `${getString(p, 'primary_color')} and ${getString(p, 'secondary_color')}` : getString(p, 'primary_color'),
         bite_quarantine: null, // Manual entry required
         returned: null, // Manual entry required
+        verified_adoption: null, // Manual entry required; only scraper.ts's return-detection block sets this
         'AHNM-A': ahnmA,
         latitude: null, // Manual entry required
         longitude: null, // Manual entry required
@@ -341,7 +343,7 @@ export async function runScraper() {
       while (true) {
         const { data: page, error } = await supabase
           .from('dogs')
-          .select('id,location,status,name,url,origin,latitude,longitude,bite_quarantine,returned,created_at,scraped,"AHNM-A"')
+          .select('id,location,status,name,url,origin,latitude,longitude,bite_quarantine,returned,verified_adoption,created_at,scraped,"AHNM-A"')
           .order('id', { ascending: true })
           .range(from, from + pageSize - 1);
         if (error) {
@@ -372,6 +374,7 @@ export async function runScraper() {
     const longitudeMap = new Map<number, string | null>();
     const biteQuarantineMap = new Map<number, number | null>();
     const returnedMap = new Map<number, number | null>();
+    const verifiedAdoptionMap = new Map<number, number | null>();
     // The highest AHNM-A number known before this run. Computed from the pre-run
     // snapshot (not mergedDogs) so a brand-new dog is never compared against a
     // ceiling that already includes itself.
@@ -388,6 +391,7 @@ export async function runScraper() {
         longitudeMap.set(d.id, d.longitude);
         biteQuarantineMap.set(d.id, d.bite_quarantine);
         returnedMap.set(d.id, d.returned);
+        verifiedAdoptionMap.set(d.id, d.verified_adoption);
         const prevAhnmA = (d as { 'AHNM-A'?: unknown })['AHNM-A'];
         if (typeof prevAhnmA === 'number' && prevAhnmA > maxKnownAhnmA) {
           maxKnownAhnmA = prevAhnmA;
@@ -450,6 +454,10 @@ export async function runScraper() {
       if (existingReturned !== undefined && existingReturned !== null) {
         dog.returned = existingReturned;
       }
+      const existingVerifiedAdoption = verifiedAdoptionMap.get(dog.id);
+      if (existingVerifiedAdoption !== undefined && existingVerifiedAdoption !== null) {
+        dog.verified_adoption = existingVerifiedAdoption;
+      }
     }
 
     // Log changes for dogs still present
@@ -495,11 +503,21 @@ export async function runScraper() {
           const newReturnedCount = (typeof dog.returned === 'number' ? dog.returned : 0) + 1;
           dog.returned = newReturnedCount;
           statusUpdatePayload.returned = newReturnedCount;
+          // A dog coming back from 'adopted' means that adoption didn't stick, so any
+          // earlier verified_adoption flag for it is no longer accurate. check-adoptions-api.ts
+          // also resets this for the same transition, but it only looks at dogs still marked
+          // 'adopted' in the DB -- since this block already flips status to 'available' above,
+          // that check never sees this dog if this block catches the transition first.
+          dog.verified_adoption = 0;
+          statusUpdatePayload.verified_adoption = 0;
         }
-        await supabase
+        const { error: statusUpdateError } = await supabase
           .from('dogs')
           .update(statusUpdatePayload)
           .eq('id', dog.id);
+        if (statusUpdateError) {
+          console.error(`[scraper] Error updating status/returned/verified_adoption for dog ID ${dog.id} (${dog.name}):`, statusUpdateError);
+        }
         console.error(`Status change detected for dog ID ${dog.id} (${dog.name}): '${oldStatus}' -> '${newStatus}'`);
       }
       // Available Soon (status=null) -> available is a real transition too, but it

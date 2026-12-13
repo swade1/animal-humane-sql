@@ -264,6 +264,14 @@ export default function RecentPupdatesTab() {
       // OTHER dog (any status), excluding today's candidates themselves — otherwise
       // whichever candidate happens to hold the single highest number today would be
       // compared against a ceiling that includes itself and could never exceed it.
+      //
+      // That exclusion can't be limited to `filtered` (status='available' dogs from
+      // today), though: a same-day intake batch often contains siblings that haven't
+      // reached 'available' yet (status null/adopted/etc.), and one of those can hold
+      // a HIGHER AHNM-A number than a sibling that's already available. If that
+      // higher number weren't also excluded, it would inflate the ceiling past the
+      // available sibling's own number and wrongly flag it as returning. So any dog
+      // created today is excluded from the ceiling regardless of its current status.
       const filteredIdSet = new Set(filtered.map(dog => dog.id));
       let maxKnownAhnmA = 0;
       {
@@ -272,12 +280,23 @@ export default function RecentPupdatesTab() {
         while (true) {
           const { data: page, error: ahnmError } = await supabase
             .from('dogs')
-            .select('id, "AHNM-A"')
+            .select('id, "AHNM-A", created_at')
             .range(from, from + pageSize - 1);
           if (ahnmError || !page || page.length === 0) break;
           for (const row of page) {
             const value = row['AHNM-A'];
-            if (typeof value === 'number' && !filteredIdSet.has(row.id) && value > maxKnownAhnmA) {
+            if (typeof value !== 'number') continue;
+            if (filteredIdSet.has(row.id)) continue;
+            let createdToday = false;
+            if (row.created_at) {
+              try {
+                createdToday = isSameDay(toZonedTime(parseUtcTimestamp(row.created_at), mstTimeZone), todayMST);
+              } catch {
+                createdToday = false;
+              }
+            }
+            if (createdToday) continue;
+            if (value > maxKnownAhnmA) {
               maxKnownAhnmA = value;
             }
           }
