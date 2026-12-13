@@ -94,9 +94,14 @@ export function DogEditForm({ dog, onSave, onCancel }: DogEditFormProps) {
             .range(from, to)
         );
         if (error || !data || cancelled) return;
+        // These aren't partner shelters -- they're free-text categories for a dog
+        // that didn't come from one (see the same exclusion list in
+        // ShelterStackedBarChart.tsx) -- so they stay typeable but never become a
+        // dropdown entry of their own.
+        const nonShelterOrigins = new Set(['Stray', 'Owner Surrender', 'Unknown']);
         const map: Record<string, { latitude: number; longitude: number }> = {};
         for (const row of data as { origin: string | null; latitude: string | number | null; longitude: string | number | null }[]) {
-          if (!row.origin || row.latitude == null || row.longitude == null) continue;
+          if (!row.origin || nonShelterOrigins.has(row.origin) || row.latitude == null || row.longitude == null) continue;
           const lat = Number(row.latitude);
           const lng = Number(row.longitude);
           if (Number.isNaN(lat) || Number.isNaN(lng)) continue;
@@ -451,7 +456,7 @@ export function DogEditForm({ dog, onSave, onCancel }: DogEditFormProps) {
                   style={{ width: '100%', fontSize: 16, borderRadius: 6, border: '1px solid #bcd', padding: 10, marginTop: 6, background: '#fff', boxSizing: 'border-box' }}
                 >
                   <option value="">Select origin...</option>
-                  {Object.entries(originLatLng).map(([origin, coords]) => (
+                  {Object.keys(originLatLng).sort((a, b) => a.localeCompare(b)).map((origin) => (
                     <option key={origin} value={origin}>{origin}</option>
                   ))}
                   <option value="custom">Other (add new origin)</option>
