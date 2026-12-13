@@ -14,7 +14,7 @@ type DogFormFields = {
   length_of_stay_days?: string | number;
   id?: number | null;
   name?: string;
-  status?: string;
+  status?: string | null;
   [key: string]: any; // Allow additional fields
 };
 
@@ -269,6 +269,16 @@ export function DogEditForm({ dog, onSave, onCancel }: DogEditFormProps) {
       }
       if (!formDataToSave.adopted_date || !formDataToSave.adopted_date.trim()) {
         formDataToSave.adopted_date = null;
+      }
+
+      // An empty status string is not the same as a null status: null means
+      // "Available Soon" and every category query on the site (Available Soon,
+      // Current Population, Recent Pupdates) checks for one or the other
+      // explicitly. A blank status field renders the same as null but, once the
+      // input has fired any onChange, holds '' instead -- which matches neither
+      // check and makes the dog invisible everywhere. Normalize back to null here.
+      if (typeof formDataToSave.status === 'string' && !formDataToSave.status.trim()) {
+        formDataToSave.status = null;
       }
       
       // Remove id field if it's 0, null, undefined (new dog)
