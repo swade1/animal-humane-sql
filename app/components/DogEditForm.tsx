@@ -1,5 +1,6 @@
 "use client";
 import React, { useState } from 'react';
+import { supabase, fetchAllRows } from '../lib/supabaseClient';
 
 type DogFormFields = {
   origin: string;
@@ -25,26 +26,8 @@ type DogEditFormProps = {
 };
 
 export function DogEditForm({ dog, onSave, onCancel }: DogEditFormProps) {
-      // Prepopulate lat/lng if origin is known on initial render
-      // Prepopulate lat/lng if origin is known on initial render
-      React.useEffect(() => {
-        if (form.origin && originLatLng[form.origin]) {
-          setForm(prev => ({
-            ...prev,
-            latitude: String(originLatLng[form.origin].latitude),
-            longitude: String(originLatLng[form.origin].longitude),
-          }));
-        } else if (form.origin && !originLatLng[form.origin]) {
-          setForm(prev => ({
-            ...prev,
-            latitude: '',
-            longitude: '',
-          }));
-        }
-        // eslint-disable-next-line
-      }, []);
     // Map of origin to lat/lng
-    const originLatLng: Record<string, { latitude: number; longitude: number }> = {
+    const staticOriginLatLng: Record<string, { latitude: number; longitude: number }> = {
       "ABQ Animal Welfare Department":{"latitude":35.1102,"longitude":-106.5823},
       "ACTion Programs for Animals":{"latitude":32.315292,"longitude":-106.767102},
       "Artesia Animal Shelter (Paws & Claws Humane Society)":{"latitude":32.8423,"longitude":-104.4033},
@@ -92,6 +75,62 @@ export function DogEditForm({ dog, onSave, onCancel }: DogEditFormProps) {
       "Valencia County Animal Shelter":{"latitude":34.7945,"longitude":-106.7400}
       // Add more known origins as needed
     };
+
+    // Shelters/origins added via the "Other" option below aren't in the static
+    // list above, but every dog saved with one already has its origin+lat/long
+    // in the dogs table -- so pull those in too, merged on top of the static
+    // list, so a shelter typed in once becomes selectable for every dog added
+    // after it instead of having to be re-typed (and risk a name/coordinate
+    // mismatch that would split one shelter into two pins on the map).
+    const [dbOriginLatLng, setDbOriginLatLng] = useState<Record<string, { latitude: number; longitude: number }>>({});
+    React.useEffect(() => {
+      let cancelled = false;
+      async function loadKnownOrigins() {
+        const { data, error } = await fetchAllRows((from, to) =>
+          supabase
+            .from('dogs')
+            .select('origin, latitude, longitude')
+            .not('origin', 'is', null)
+            .range(from, to)
+        );
+        if (error || !data || cancelled) return;
+        const map: Record<string, { latitude: number; longitude: number }> = {};
+        for (const row of data as { origin: string | null; latitude: string | number | null; longitude: string | number | null }[]) {
+          if (!row.origin || row.latitude == null || row.longitude == null) continue;
+          const lat = Number(row.latitude);
+          const lng = Number(row.longitude);
+          if (Number.isNaN(lat) || Number.isNaN(lng)) continue;
+          map[row.origin] = { latitude: lat, longitude: lng };
+        }
+        if (!cancelled) setDbOriginLatLng(map);
+      }
+      loadKnownOrigins();
+      return () => { cancelled = true; };
+    }, []);
+    const originLatLng: Record<string, { latitude: number; longitude: number }> = {
+      ...staticOriginLatLng,
+      ...dbOriginLatLng,
+    };
+
+    // Prepopulate lat/lng if origin is known -- re-runs once the DB-sourced
+    // origins above finish loading, in case the dog's origin is only known
+    // from the database and wasn't in the static list.
+    React.useEffect(() => {
+      if (form.origin && originLatLng[form.origin]) {
+        setForm(prev => ({
+          ...prev,
+          latitude: String(originLatLng[form.origin].latitude),
+          longitude: String(originLatLng[form.origin].longitude),
+        }));
+      } else if (form.origin && !originLatLng[form.origin]) {
+        setForm(prev => ({
+          ...prev,
+          latitude: '',
+          longitude: '',
+        }));
+      }
+      // eslint-disable-next-line
+    }, [dbOriginLatLng]);
 
   // Helper function to convert YYYY-MM-DD to MM-DD-YYYY
   const convertToDisplayFormat = (date: string) => {
