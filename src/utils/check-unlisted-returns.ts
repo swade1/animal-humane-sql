@@ -102,6 +102,17 @@ export async function checkForUnlistedReturns() {
           notes: `Location set to '${location}' for unlisted returned dog`
         });
 
+        // length_of_stay_days is a DB-generated column computed from intake_date, so
+        // it can't be set directly -- and unlike a dog that reappears in the website
+        // feed (where the shelter's own API supplies a fresh intake_date on every
+        // scrape), this dog has no feed data to draw one from. Without updating
+        // intake_date here, the generated column keeps computing against the dog's
+        // original intake date from before this return, showing a stay length of
+        // months instead of days. Today (the day the return was detected) is the
+        // best available proxy for the actual return date, given this check only
+        // runs once daily.
+        const today = new Date().toISOString().slice(0, 10);
+
         const { error: updateErr } = await supabase
           .from('dogs')
           .update({
@@ -109,7 +120,8 @@ export async function checkForUnlistedReturns() {
             verified_adoption: 0,
             returned: newReturnedCount,
             location,
-            adopted_date: null
+            adopted_date: null,
+            intake_date: today
           })
           .eq('id', dog.id);
 
