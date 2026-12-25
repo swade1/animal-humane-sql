@@ -56,7 +56,7 @@ export async function checkForUnlistedReturns() {
   const { data: adoptedDogs, error } = await fetchAllRows((from, to) =>
     supabase
       .from('dogs')
-      .select('id, name, returned, adopted_date')
+      .select('id, name, returned, adopted_date, intake_date')
       .eq('status', 'adopted')
       .order('id', { ascending: true })
       .range(from, to)
@@ -112,6 +112,15 @@ export async function checkForUnlistedReturns() {
         // best available proxy for the actual return date, given this check only
         // runs once daily.
         const today = new Date().toISOString().slice(0, 10);
+
+        await logDogHistory({
+          dogId: dog.id,
+          name: dog.name,
+          eventType: 'intake_date_change',
+          oldValue: dog.intake_date ?? null,
+          newValue: today,
+          notes: `intake_date updated to the detected return date so length_of_stay_days (computed from intake_date) reflects this return instead of the dog's prior stay.`
+        });
 
         const { error: updateErr } = await supabase
           .from('dogs')
