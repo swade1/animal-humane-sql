@@ -2,7 +2,7 @@
 import React, { useState } from "react";
 type Dog = { id: number; name: string; intake_date: string; created_at: string };
 import { useQuery } from '@tanstack/react-query';
-import { supabase } from "../lib/supabaseClient";
+import { supabase, fetchAllRows } from "../lib/supabaseClient";
 import { isSameDay, format } from 'date-fns';
 import { toZonedTime } from 'date-fns-tz';
 import { parseUtcTimestamp } from "../lib/dateUtils";
@@ -568,12 +568,18 @@ function AdoptedTodayDogs({ setModalDog }: AdoptedTodayDogsProps) {
   const { data: adoptedToday, isLoading } = useQuery({
     queryKey: ['adoptedToday', todayStr],
     queryFn: async () => {
-      // Get all dogs with adopted_date set (adopted)
-      const { data: dogs, error } = await supabase
-        .from('dogs')
-        .select('id, name, adopted_date, status')
-        .not('adopted_date', 'is', null)
-        .not('status', 'in', '(pending_review,unknown)');
+      // Get all dogs with adopted_date set (adopted). This filter only excludes
+      // two statuses, so it matches nearly the whole table -- must paginate past
+      // PostgREST's 1000-row default cap or recently-adopted dogs with high IDs
+      // (sorted past row 1000 with no explicit order) silently get missed.
+      const { data: dogs, error } = await fetchAllRows((from, to) =>
+        supabase
+          .from('dogs')
+          .select('id, name, adopted_date, status')
+          .not('adopted_date', 'is', null)
+          .not('status', 'in', '(pending_review,unknown)')
+          .range(from, to)
+      );
       if (error || !dogs) {
         return [];
       }
